@@ -12,7 +12,7 @@ import (
 )
 
 const SystemRuleBlockersDone = "blockers_done"
-const BlockersDoneInstruction = "All tasks this issue was waiting for have ended or were removed from its dependencies. The trigger facts list their statuses. Check cancelled or deleted work before continuing. Start the current assignee's work, using the current project workflow step when present. The platform has not changed this issue's status; if it is blocked, check whether any external wait still applies."
+const BlockersDoneInstruction = "All issues this issue was waiting for have ended or were removed from its dependencies. The trigger facts list their statuses. Check cancelled or deleted work before continuing. Start the current assignee's work, using the current project workflow step when present. The platform has not changed this issue's status; if it is blocked, check whether any external wait still applies."
 
 // Ordinary admission consumes the release in the task's insert transaction.
 // Its completion before the scheduler's next pass must not create another run.
@@ -127,7 +127,7 @@ func systemInboxType(w db.IssueWakeup) string {
 }
 func systemTriggerSummary(w db.IssueWakeup) string {
 	if w.SystemRule.String == SystemRuleBlockersDone {
-		return "Wakeup: waiting tasks ended"
+		return "Wakeup: blockers ended"
 	}
 	return "Wakeup: sub-issues closed"
 }
@@ -135,24 +135,21 @@ func systemWakeupFacts(w db.IssueWakeup, receipts []db.IssueWakeupReceipt) map[s
 	if w.SystemRule.String != SystemRuleBlockersDone {
 		return childDoneFacts(receipts)
 	}
-	facts := map[string]any{"rule": SystemRuleBlockersDone}
-	for i := len(receipts) - 1; i >= 0; i-- {
-		if receipts[i].EventType != wakeupConditionEventType {
-			continue
-		}
-		var payload struct {
-			Observed map[string]any `json:"observed"`
-		}
-		_ = json.Unmarshal(receipts[i].Payload, &payload)
-		facts["blockers"] = payload.Observed["blockers"]
-		break
-	}
-	return facts
+	// The run's evidence names the blockers. These facts go to the timeline and
+	// the inbox, whose readers may not see every blocker's project.
+	return map[string]any{"rule": SystemRuleBlockersDone}
 }
 
 var ErrIssueBlockerNotFound = errors.New("blocker issue not found in this workspace")
 
+// ErrIssueBlockerSelf is checked before the write so callers get a readable
+// error instead of the table's CHECK constraint text.
+var ErrIssueBlockerSelf = errors.New("an issue cannot block itself")
+
 func AddIssueBlocker(ctx context.Context, q *db.Queries, workspace, issue, blocker pgtype.UUID, actorType string, actorID pgtype.UUID) error {
+	if issue == blocker {
+		return ErrIssueBlockerSelf
+	}
 	if _, err := q.LockIssueBlockerTarget(ctx, db.LockIssueBlockerTargetParams{IssueID: blocker, WorkspaceID: workspace}); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrIssueBlockerNotFound

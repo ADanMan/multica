@@ -139,6 +139,9 @@ export interface IssueUpdatedPayload {
   stage_changed?: boolean;
   title_changed?: boolean;
   parent_changed?: boolean;
+  // A blocker edge was added or removed; the issue at its other end lists
+  // this one under `blocking`, so the change reaches past this issue.
+  blockers_changed?: boolean;
   prev_parent_issue_id?: string | null;
   // Both ends of a duplicate-mark change (MUL-7349). The mark is not on Issue,
   // so these tell the realtime layer whose duplicate relations to refresh.
@@ -383,6 +386,12 @@ export interface TaskMessagePayload {
    */
   output_truncated?: boolean;
   created_at?: string;
+  /**
+   * The agent restricts its tool inputs and outputs and this reader is not
+   * allowed them: `input`, `output` and `content` were removed from this
+   * tool_use/tool_result by the server, not empty to begin with.
+   */
+  details_hidden?: boolean;
 }
 
 export interface TaskQueuedPayload {

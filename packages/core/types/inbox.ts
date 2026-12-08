@@ -37,6 +37,8 @@ export type InboxItemType =
   // same Inbox model so read/archive/realtime behavior remains consistent.
   | "autopilot_paused"
   | "autopilot_quota_exceeded"
+  // The workspace used its monthly app tool calls; sent to owners and admins.
+  | "app_tool_calls_quota_exceeded"
   // Sub-issues of an issue assigned to the recipient closed (the child_done
   // system rule notifies a member assignee instead of waking an agent).
   | "children_done"
@@ -98,6 +100,12 @@ export interface InboxItem {
   issue_assignee_id?: string | null;
   issue_due_date?: string | null;
   issue_label_ids?: string[] | null;
+  /**
+   * Current title of the linked issue. `title` is a snapshot taken when the
+   * notification was written and goes stale once the issue is renamed.
+   * Optional for the same older-backend reason as `issue_priority`.
+   */
+  issue_title?: string | null;
   read: boolean;
   archived: boolean;
   created_at: string;
@@ -117,6 +125,9 @@ export interface SnoozedInboxIssue {
   issue_id: string;
   /** The issue's identifier (MUL-123) to link to; absent from older servers. */
   issue_identifier?: string | null;
+  /** The issue's title and status; absent from older servers, which leave the row to fetch the issue. */
+  issue_title?: string | null;
+  issue_status?: IssueStatus | null;
   /** The issue's newest notification: the id the snooze endpoints take. */
   item_id: string;
   snoozed_until: string;

@@ -1,13 +1,25 @@
 # Docs
 
-Docs are the workspace knowledge base: Markdown documents in a folder tree,
-edited live by people in the app while you work on them. `multica doc` reads
-and writes the same docs the app shows.
+Docs are the workspace knowledge base (SSOT): Markdown documents in a folder
+tree for enduring team references people come back to — runbooks, policies,
+templates, shared decisions, and living docs that a workflow or autopilot reads
+and updates by ID. People edit them live in the app while you work on them, and
+`multica doc` reads and writes the same docs the app shows.
 
-Docs can be turned off for a deployment. Then every `multica doc` command,
-`doc list` included, fails with the generic permission error; `--debug` shows
-the server's `docs_disabled` code. Tell the person Docs are not available here
-instead of retrying.
+## When to create a doc
+
+Do not use Docs as a default destination for task output. Research reports,
+one-off analyses, in-progress drafts, post copy, and checklists belong where
+your task delivers its result: your issue comment, chat reply, doc
+discussion reply, or final output.
+
+- **Create a new doc or folder (`doc create`, `doc folder create`)** only when
+  the user or task instructions (issue, comment, or autopilot prompt)
+  explicitly ask for one. Run `doc list` or `doc search` first so you do not
+  duplicate an existing doc or folder, and place a new doc in an appropriate
+  folder when one exists rather than dumping it at the top level.
+- **Read and maintain existing docs (`doc get`, `doc edit`, `doc update`)**
+  whenever a task, comment, or autopilot points to an existing doc.
 
 ## Read first
 
@@ -57,14 +69,23 @@ with it. Moves and folder commands do not take it.
 
 Reviewers leave feedback as comment threads anchored to doc text. Before
 revising a doc someone reviewed, run `multica doc comment list <doc-id>`.
-Resolved threads are hidden unless you pass `--include-resolved`; each root
-comment's `anchor_quote` is the text it was left on, and `--output json` has
-the full comment text.
+Resolved threads are hidden unless you pass `--include-resolved` or
+`--thread`; each root comment's `anchor_quote` is the text it was left on,
+and `--output json` has the full comment text.
 
-Writing in doc discussions is reserved for people: commenting, replying,
-resolving and reopening all answer `403` to agent credentials, and the CLI has
-no command for them. Report which threads you addressed in your issue
-comment, so the reviewer can resolve them.
+You can reply in an existing thread:
+
+```bash
+multica doc comment list <doc-id> --thread <comment-id> --output json   # one thread
+multica doc comment add <doc-id> --parent <comment-id> --content-file ./reply.md
+```
+
+Starting a thread, resolving, reopening and deleting are reserved for people:
+they answer `403` to agent credentials. A reply that @mentions an agent starts
+a run for it, as an issue comment does. When someone @mentions you in a
+thread, the run's prompt names the doc and the thread, and your reply goes
+there. When you addressed threads while working on an issue, say which in
+your issue comment, so the reviewer can resolve them.
 
 ## History and restore
 
