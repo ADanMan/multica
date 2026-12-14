@@ -342,7 +342,11 @@ func TestIssueWakeupRetryRequiresCurrentRule(t *testing.T) {
 			w := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "every", IntervalSeconds: 3600, Instruction: "retry"})
 			f.Exec(t, "UPDATE issue_wakeup SET next_fire_at=now()-interval '1 second' WHERE id=$1", w.ID)
 			wakeDispatch(t, s, w)
-			parent, err := f.q.GetAgentTask(ctx, w.LastTaskID)
+			dispatched, err := f.q.GetIssueWakeup(ctx, db.GetIssueWakeupParams{ID: w.ID, WorkspaceID: w.WorkspaceID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			parent, err := f.q.GetAgentTask(ctx, dispatched.LastTaskID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -366,7 +370,11 @@ func TestIssueWakeupRetryRequiresCurrentRule(t *testing.T) {
 		w := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "every", IntervalSeconds: 3600, Instruction: "retry"})
 		f.Exec(t, "UPDATE issue_wakeup SET next_fire_at=now()-interval '1 second' WHERE id=$1", w.ID)
 		wakeDispatch(t, s, w)
-		parent, err := f.q.GetAgentTask(ctx, w.LastTaskID)
+		dispatched, err := f.q.GetIssueWakeup(ctx, db.GetIssueWakeupParams{ID: w.ID, WorkspaceID: w.WorkspaceID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		parent, err := f.q.GetAgentTask(ctx, dispatched.LastTaskID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -395,7 +403,11 @@ func TestIssueWakeupRetryRequiresCurrentRule(t *testing.T) {
 		w := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "every", IntervalSeconds: 3600, Instruction: "retry"})
 		f.Exec(t, "UPDATE issue_wakeup SET next_fire_at=now()-interval '1 second' WHERE id=$1", w.ID)
 		wakeDispatch(t, s, w)
-		parent, err := f.q.GetAgentTask(ctx, w.LastTaskID)
+		dispatched, err := f.q.GetIssueWakeup(ctx, db.GetIssueWakeupParams{ID: w.ID, WorkspaceID: w.WorkspaceID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		parent, err := f.q.GetAgentTask(ctx, dispatched.LastTaskID)
 		if err != nil {
 			t.Fatal(err)
 		}
