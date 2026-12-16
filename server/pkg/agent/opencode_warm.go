@@ -72,7 +72,7 @@ func (b *opencodeBackend) opencodeWarmFingerprint(execPath string, opts ExecOpti
 		McpConfig:     opts.McpConfig,
 		BriefHash:     opts.WarmPoolBriefHash,
 		Env:           envMap,
-		ExtraFlags:    []string{fmt.Sprintf("usesV2=%t", opencodeUsesV2Contract(b.cfg))},
+		ExtraFlags:    []string{fmt.Sprintf("usesV2=%t", opencodeUsesV2Contract(b.cfg)), "mode=" + opts.OpenCodeMode},
 	})
 }
 
@@ -589,6 +589,17 @@ func (p *opencodeWarmProcess) runTurn(ctx context.Context, prompt string, opts E
 			sessionResult = created
 		}
 		p.client.sessionID = sessionID
+
+		sessionResult, err = opencodeACPSelectMode(setupCtx, p.client.request, sessionID, opts.OpenCodeMode, sessionResult)
+		if err != nil {
+			status, errText, _ := classifyACPResumeFailure(setupCtx, "opencode", "mode selection", err, opts.Timeout, p.cfg.Logger)
+			keep := sessionID
+			if setupFailureWithholdsSessionID(opts) {
+				keep = ""
+			}
+			p.Close()
+			return result(status, errText, keep, false), nil
+		}
 
 		// Session-scoped model and effort selection, the one-shot path's
 		// post-session/new RPCs. Runs once per process; later turns keep the
