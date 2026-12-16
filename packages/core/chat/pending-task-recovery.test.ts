@@ -2,7 +2,7 @@
 import { InfiniteQueryObserver, QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api";
-import type { ChatPendingTask } from "../types/chat";
+import type { ChatMessagesPage, ChatPendingTask } from "../types/chat";
 import { chatMessagesPageOptions, pendingChatTaskOptions } from "./queries";
 
 vi.mock("../api", () => ({
@@ -122,5 +122,44 @@ describe("pending chat recovery without realtime events", () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(history.getCurrentResult().data?.pages[0]?.messages).toEqual([prompt, reply]);
     expect(pending.getCurrentResult().data?.task_id).toBeUndefined();
+  });
+
+  it("recovers a queued-only turn when it disappears without events", async () => {
+    vi.mocked(api.getPendingChatTask).mockResolvedValue({ queued_tasks: [{ ...first, created_at: prompt.created_at }] });
+    const { history, pending } = openChat();
+    await vi.advanceTimersByTimeAsync(0);
+    vi.mocked(api.getPendingChatTask).mockResolvedValue({});
+    vi.mocked(api.listChatMessagesPage).mockResolvedValue({
+      messages: [prompt, reply], limit: 50, has_more: false,
+    });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(history.getCurrentResult().data?.pages[0]?.messages).toEqual([prompt, reply]);
+    expect(pending.getCurrentResult().data).toEqual({});
+  });
+
+  it("stops network polling when the last conversation observer unmounts", async () => {
+    openChat();
+    await vi.advanceTimersByTimeAsync(0);
+    const calls = vi.mocked(api.getPendingChatTask).mock.calls.length;
+    unsubscribe.forEach((stop) => stop());
+    unsubscribe = [];
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(api.getPendingChatTask).toHaveBeenCalledTimes(calls);
+  });
+
+  it("keeps a newer turn accepted while recovery history is in flight", async () => {
+    const { pending } = openChat();
+    await vi.advanceTimersByTimeAsync(0);
+    vi.mocked(api.getPendingChatTask).mockResolvedValue({});
+    let resolveHistory!: (value: ChatMessagesPage) => void;
+    vi.mocked(api.listChatMessagesPage).mockReturnValueOnce(new Promise((resolve) => {
+      resolveHistory = resolve;
+    }));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(api.listChatMessagesPage).toHaveBeenCalledTimes(2);
+    client.setQueryData(pendingOptions.queryKey, second);
+    resolveHistory({ messages: [prompt, reply], limit: 50, has_more: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(pending.getCurrentResult().data).toEqual(second);
   });
 });
