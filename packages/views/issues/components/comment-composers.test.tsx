@@ -1,7 +1,8 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type ComponentProps, type ReactNode, type Ref } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { UploadResult } from "@multica/core/hooks/use-file-upload";
 import type { AgentSkillSummary, Attachment } from "@multica/core/types";
 import type { Editor } from "@tiptap/core";
@@ -723,6 +724,42 @@ describe("comment composers", () => {
     expect(document.activeElement).toBe(editor);
     expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
     expect(openPicker).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps another reply focused when an idle attachment picker is cancelled", async () => {
+    const first = renderReplyInput();
+    activateComposer("reply-composer-shell");
+    const firstEditor = screen.getByTestId("editor");
+    act(() => firstEditor.focus());
+    const second = renderReplyInput();
+    const attach = within(second.container).getByRole("button", { name: "Attach file" });
+    const input = second.container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const openPicker = vi.spyOn(input, "click").mockImplementation(() => {});
+
+    await userEvent.click(attach);
+    fireEvent(input, new Event("cancel", { bubbles: true }));
+
+    expect(openPicker).toHaveBeenCalledTimes(1);
+    expect(firstEditor).toHaveFocus();
+    expect(within(first.container).getByRole("button", { name: "Send" })).toBeInTheDocument();
+    expect(second.container.querySelector('[data-testid="editor"]')).toBeNull();
+    expect(input).toBeInTheDocument();
+    expect(apiUploadFile).not.toHaveBeenCalled();
+  });
+
+  it("folds an empty reply when the page is unfocused and its active element left the box", () => {
+    renderReplyInput();
+    activateComposer("reply-composer-shell");
+    const editor = screen.getByTestId("editor");
+    act(() => editor.focus());
+    const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    try {
+      act(() => editor.blur());
+      expect(document.activeElement).toBe(document.body);
+      expect(screen.queryByRole("button", { name: "Send" })).not.toBeInTheDocument();
+    } finally {
+      hasFocus.mockRestore();
+    }
   });
 
   it("folds an empty reply box when focus moves elsewhere on the page", () => {
