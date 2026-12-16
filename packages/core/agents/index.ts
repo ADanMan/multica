@@ -19,3 +19,4 @@ export * from "./openclaw-runtime-config";
 export * from "./runtime-binding";
 
 export * from "./qoder-runtime-config";
+export * from "./opencode-runtime-config";
