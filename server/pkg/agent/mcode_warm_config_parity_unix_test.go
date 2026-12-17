@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -114,6 +115,79 @@ func TestMcodeWarmFingerprintTracksConfiguration(t *testing.T) {
 			}
 			if b.mcodeWarmFingerprint("fixture-mcode", changed, nil) == fingerprint {
 				t.Fatal("changed session configuration must not reuse the previous process")
+			}
+		})
+	}
+}
+
+func TestMcodeWarmConfigurationAppliesOnceAndEvicts(t *testing.T) {
+	for _, setting := range []string{"model", "thinking effort"} {
+		t.Run(setting, func(t *testing.T) {
+			bin, requests := writeFakeMcodeACPWithEffort(t)
+			script, err := os.ReadFile(bin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fixture := strings.Replace(string(script), "#!/bin/sh\n", "#!/bin/sh\nprintf '%s\\n' \"$$\" >> \"$MCODE_REVIEW_SPAWNS\"\n", 1)
+			fixture = strings.Replace(fixture, `"agentCapabilities":{}`, `"agentCapabilities":{"loadSession":true}`, 1)
+			fixture = strings.Replace(fixture, `*'"method":"session/new"'*)`, `*'"method":"session/new"'*|*'"method":"session/load"'*)`, 1)
+			writeTestExecutable(t, bin, []byte(fixture))
+			dir := t.TempDir()
+			spawns := filepath.Join(dir, "spawns")
+			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+			pool := NewWarmSessionPool(WarmSessionPoolConfig{IdleTTL: time.Minute, MaxIdle: 2, Logger: logger})
+			t.Cleanup(func() { pool.Close() })
+			backend, err := New("mcode", Config{ExecutablePath: bin, Logger: logger, WarmPool: pool,
+				Env: map[string]string{"MCODE_REVIEW_SPAWNS": spawns}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			run := func(opts ExecOptions) Result {
+				t.Helper()
+				session, err := backend.Execute(t.Context(), "ship it", opts)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for range session.Messages {
+				}
+				result := <-session.Result
+				if result.Status != "completed" || pool.Len() != 1 {
+					t.Fatalf("turn status=%s idle=%d error=%q", result.Status, pool.Len(), result.Error)
+				}
+				return result
+			}
+			opts := ExecOptions{Cwd: dir, Model: "m:minimax:MiniMax-M4:v:thinking", ThinkingLevel: "low"}
+			first := run(opts)
+			opts.ResumeSessionID = first.SessionID
+			run(opts)
+			data, err := os.ReadFile(requests)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Count(string(data), `"configId":"model"`) != 1 || strings.Count(string(data), `"configId":"thinkingEffort"`) != 1 {
+				t.Fatalf("configuration must run once across two pooled turns:\n%s", data)
+			}
+			if setting == "model" {
+				opts.Model = "m:minimax:MiniMax-M3:v:thinking"
+			} else {
+				opts.ThinkingLevel = "high"
+			}
+			run(opts)
+			data, err = os.ReadFile(spawns)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pids := strings.Fields(string(data))
+			if len(pids) != 2 || pids[0] == pids[1] {
+				t.Fatalf("changed configuration must use a fresh process: %q", data)
+			}
+			data, err = os.ReadFile(requests)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw := string(data)
+			if strings.Count(raw, `"method":"session/load"`) != 1 || strings.Count(raw, `"configId":"model"`) != 2 || strings.Count(raw, `"configId":"thinkingEffort"`) != 2 || strings.Count(raw, `"method":"session/prompt"`) != 3 {
+				t.Fatalf("replacement must load and configure before its prompt:\n%s", data)
 			}
 		})
 	}

@@ -43,12 +43,10 @@ import (
 //
 // MCode-specific shape, kept at parity with the one-shot Execute (mcode.go):
 //
-//   - No model, auth or effort setup; the public ACP surface declares
-//     loadSession:false, so a warm-miss cold fallback always answers a resume
-//     with the same typed rejection the one-shot path returns — which is
-//     exactly the cost the warm pool exists to avoid. If a later MCode
-//     version advertises loadSession, the standard session/load path starts
-//     working without a compatibility guess.
+//   - Model and effort setup runs once per process, after session/new or
+//     session/load, using the same config-option sequence as the cold path.
+//     Both settings participate in the fingerprint. Session loading follows
+//     the capability advertised by the runtime.
 //   - No SystemPrompt: the one-shot path ignores it (MCode reads the
 //     cwd-scoped AGENTS.md), and so does the warm path on every turn.
 //   - The mcodeRequestFailure classification and the pre-session startup
@@ -128,13 +126,15 @@ func (b *mcodeBackend) mcodeWarmArgs(opts ExecOptions) []string {
 // excluded by computeWarmSessionFingerprint.
 func (b *mcodeBackend) mcodeWarmFingerprint(execPath string, opts ExecOptions, envMap map[string]string) string {
 	return computeWarmSessionFingerprint(WarmSessionFingerprintInput{
-		Provider:   "mcode",
-		Executable: execPath,
-		Args:       b.mcodeWarmArgs(opts),
-		Cwd:        opts.Cwd,
-		McpConfig:  opts.McpConfig,
-		BriefHash:  opts.WarmPoolBriefHash,
-		Env:        envMap,
+		Provider:      "mcode",
+		Executable:    execPath,
+		Args:          b.mcodeWarmArgs(opts),
+		Cwd:           opts.Cwd,
+		Model:         opts.Model,
+		ThinkingLevel: opts.ThinkingLevel,
+		McpConfig:     opts.McpConfig,
+		BriefHash:     opts.WarmPoolBriefHash,
+		Env:           envMap,
 	})
 }
 
@@ -255,6 +255,8 @@ type mcodeWarmProcess struct {
 
 	mu        sync.Mutex
 	sessionID string
+	// usageModel is session-scoped and guarded by turnMu.
+	usageModel string
 
 	// bridge forwards protocol callbacks to the active turn.
 	bridgeMu         sync.Mutex
@@ -609,10 +611,8 @@ func (p *mcodeWarmProcess) runTurn(ctx context.Context, prompt string, opts Exec
 		// the whole session/new.
 		mcpServers = filterACPMcpServersByCapability(mcpServers, extractACPMcpCapabilities(init), "mcode", p.cfg)
 
+		var sessionOptions json.RawMessage
 		if opts.ResumeSessionID != "" {
-			// One-shot parity: the public MCode ACP surface declares
-			// loadSession:false, so a resume answers with the same typed
-			// rejection — exactly the cold-start cost a warm hit avoids.
 			if !mcodeLoadSessionSupported(init) {
 				p.Close()
 				return result("failed", "mcode ACP does not support session loading; retry with a fresh session", "", true), nil
@@ -635,6 +635,7 @@ func (p *mcodeWarmProcess) runTurn(ctx context.Context, prompt string, opts Exec
 			}
 			resolved, _ := resolveResumedSessionID(opts.ResumeSessionID, loaded)
 			sessionID = p.storeSessionID(resolved)
+			sessionOptions = loaded
 		} else {
 			if err := mcodeWaitForSessionStartup(setupCtx); err != nil {
 				status, errText := mcodeRequestFailure(setupCtx, opts.Timeout, "session/new", err)
@@ -655,8 +656,40 @@ func (p *mcodeWarmProcess) runTurn(ctx context.Context, prompt string, opts Exec
 				return result("failed", "mcode session/new returned no session ID", "", false), nil
 			}
 			p.storeSessionID(sessionID)
+			sessionOptions = created
 		}
 		p.client.sessionID = sessionID
+		stateIsCurrent := true
+		sessionModel, _ := acpConfigOptionCurrentValue(sessionOptions, "model")
+		if opts.Model != "" && !looksLikeMcodeModelID(opts.Model) {
+			p.cfg.Logger.Warn("mcode ignoring a model id that is not a MCode model value; using the CLI default", "model", opts.Model)
+		} else if opts.Model != "" {
+			switched, err := p.client.request(setupCtx, "session/set_config_option", map[string]any{
+				"sessionId": sessionID,
+				"configId":  "model",
+				"value":     opts.Model,
+			})
+			if err != nil {
+				status, errText := mcodeRequestFailure(setupCtx, opts.Timeout, "session/set_config_option", err)
+				if status == "failed" {
+					errText = fmt.Sprintf("mcode rejected model %q: %v; pick another model or clear it to use the CLI default", opts.Model, err)
+				}
+				p.Close()
+				return result(status, errText, "", false), nil
+			}
+			if hasACPConfigOptions(switched) {
+				sessionOptions = switched
+			} else {
+				stateIsCurrent = false
+			}
+			sessionModel = opts.Model
+			if current, ok := acpConfigOptionCurrentValue(switched, "model"); ok {
+				sessionModel = current
+			}
+		}
+		applyACPEffortOption(setupCtx, p.client.request, "mcode", p.cfg.Logger,
+			sessionID, sessionOptions, opts.ThinkingLevel, stateIsCurrent)
+		p.usageModel = mcodeUsageModel(sessionModel)
 		// Setup is done: the process now has its session, and the prompt's
 		// own write window is guarded by the prompt context's callback below.
 		stopBlockedSetup()
@@ -803,17 +836,13 @@ func (p *mcodeWarmProcess) runTurn(ctx context.Context, prompt string, opts Exec
 		// Terminal usage = this turn's usage_update snapshots + the prompt
 		// result's usage, reconciled with the shared max consolidation (the
 		// accumulator was reset at turn start, so no prior turn can leak in).
-		// Attributed to "unknown" — MCode has no session-scoped model
-		// selection.
 		if havePrompt {
 			p.client.mergeUsage(pr.usage)
 		}
 
 		var usageMap map[string]TokenUsage
 		if accumulated := p.client.accumulatedUsage(); acpUsagePresent(accumulated) {
-			// Attributed to "unknown" — MCode has no session-scoped model
-			// selection.
-			usageMap = map[string]TokenUsage{"unknown": accumulated}
+			usageMap = map[string]TokenUsage{p.usageModel: accumulated}
 		}
 
 		// Warm-pool invariant (the one-shot path has no counterpart): a turn
