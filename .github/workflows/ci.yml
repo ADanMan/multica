@@ -1343,6 +1343,12 @@ jobs:
         shell: bash
         working-directory: server
         run: go test ./internal/daemon/processtree/ -v -count=3 -timeout=5m
+      # Run-scope exit waiting and lineage tracking have Darwin-only paths.
+      - name: Test macOS run scope cleanup
+        if: ${{ !cancelled() }}
+        shell: bash
+        working-directory: server
+        run: bash ../scripts/go-test-with-agent-cli-guard.sh -- go test ./pkg/agent -v -run '^(TestRuntimeLeftoversStop|TestWaitOwnedProcessTree|TestWaitLeaderExit|TestStopProcessGroup|TestReapRunScopeOrphans|TestACPTerminalLeftovers|TestRunScopeEnv|TestPiCleanupSuccessfulRunStops|TestRuntimeProcessesAreReaped|TestJoinedGroupsNeedTheirLeader)' -count=1 -timeout=10m
 
   image-budget:
     # Soft gate against the 21.7MB of raw PNG/JPG that MUL-6352 cleared out:

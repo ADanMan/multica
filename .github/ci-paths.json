@@ -99,6 +99,8 @@
   ],
   "processtree": [
     "server/internal/daemon/processtree/**",
+    "server/pkg/agent/run_scope*.go",
+    "server/pkg/agent/process_group_unix.go",
     ".github/workflows/ci.yml",
     ".github/ci-paths.json",
     "scripts/ci-scope.mjs",
