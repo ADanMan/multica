@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import {
   type IssueViewState,
@@ -104,5 +105,36 @@ describe("board column description", () => {
       createStore<IssueViewState>()(viewStoreSlice).getState(),
     );
     expect(restored.showColumnDescriptions).toBe(true);
+  });
+});
+
+
+describe("board column description keyboard lifecycle", () => {
+  it.each(["{Enter}", " "])("opens with %s and returns focus after Escape", async (key) => {
+    const user = userEvent.setup();
+    renderColumn("in_review", (store) => store.getState().toggleShowColumnDescriptions());
+    const trigger = screen.getByRole("button", { name: "In Review description" });
+    await user.tab();
+    expect(trigger).toHaveFocus();
+
+    await user.keyboard(key);
+
+    expect(await screen.findByRole("dialog", { name: "In Review description" })).toHaveTextContent("Exit when:");
+    await user.keyboard("{Escape}");
+    await screen.findByRole("button", { name: "In Review description" });
+    expect(screen.queryByRole("dialog", { name: "In Review description" })).toBeNull();
+    expect(trigger).toHaveFocus();
+  });
+
+  it("removes an open description when its display setting is disabled", async () => {
+    const user = userEvent.setup();
+    const store = renderColumn("qa", (state) => state.getState().toggleShowColumnDescriptions());
+    await user.click(screen.getByRole("button", { name: "QA description" }));
+    expect(await screen.findByRole("dialog", { name: "QA description" })).toHaveTextContent("Verified on staging.");
+
+    act(() => store.getState().toggleShowColumnDescriptions());
+
+    expect(screen.queryByRole("button", { name: "QA description" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "QA description" })).toBeNull();
   });
 });
